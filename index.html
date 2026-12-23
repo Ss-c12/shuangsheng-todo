@@ -356,9 +356,59 @@ ul.list{list-style:none;display:flex;flex-direction:column;gap:12px;}
   .card{padding:16px;}
   .card-actions{flex-direction:row;}
 }
+
+/* ===================== 打开验证锁屏 ===================== */
+body.locked{overflow:hidden;}
+#lockScreen{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
+  padding:24px;background:linear-gradient(160deg,var(--bg1),var(--bg2) 50%,var(--bg3));}
+#lockScreen.hide{display:none;}
+.lock-card{width:100%;max-width:360px;background:var(--card-bg);border:1.5px solid var(--card-border);
+  border-radius:28px;box-shadow:var(--shadow-hover);padding:30px 26px 24px;text-align:center;
+  animation:lockPop .35s ease both;}
+@keyframes lockPop{from{opacity:0;transform:translateY(14px) scale(.96);}to{opacity:1;transform:none;}}
+@keyframes lockShake{0%,100%{transform:translateX(0);}20%{transform:translateX(-8px);}40%{transform:translateX(7px);}60%{transform:translateX(-5px);}80%{transform:translateX(3px);}}
+.lock-emoji{font-size:44px;line-height:1;margin-bottom:10px;display:inline-block;animation:floatY 3.6s ease-in-out infinite;}
+.lock-title{font-size:22px;color:var(--text);margin-bottom:6px;}
+.lock-sub{font-size:13px;color:var(--text-sub);margin-bottom:18px;line-height:1.6;}
+.lock-input{width:100%;padding:13px 16px;border-radius:16px;border:2px solid var(--card-border);
+  background:var(--input-bg);color:var(--text);font-family:var(--font);font-size:16px;outline:none;
+  transition:border-color .2s, box-shadow .2s;margin-bottom:12px;letter-spacing:.08em;}
+.lock-input:focus{border-color:var(--pink);box-shadow:0 0 0 4px rgba(255,143,190,.18);}
+.lock-btn{width:100%;padding:13px 18px;border:none;border-radius:16px;cursor:pointer;
+  background:linear-gradient(135deg,var(--pink),var(--coral));color:#fff;font-family:var(--font);
+  font-size:17px;letter-spacing:.05em;box-shadow:var(--shadow);transition:transform .15s, opacity .2s;}
+.lock-btn:hover{transform:translateY(-2px);}
+.lock-btn:disabled{opacity:.55;cursor:default;transform:none;}
+.lock-msg{min-height:20px;margin-top:10px;font-size:13px;color:var(--coral);}
+.lock-hint{margin-top:14px;font-size:12px;color:var(--text-sub);line-height:1.6;}
+.lock-card.shake{animation:lockShake .4s ease;}
 </style>
 </head>
-<body>
+<body class="locked">
+
+<!-- 打开验证锁屏（默认显示，解锁后隐藏） -->
+<div id="lockScreen" role="dialog" aria-modal="true" aria-label="SscTodo 访问验证">
+  <div class="lock-card" id="lockCard">
+    <div class="lock-emoji" id="lockEmoji">🔒</div>
+    <div class="lock-title" id="lockTitle">SscTodo 已上锁 ♡</div>
+    <div class="lock-sub" id="lockSub">请输入访问密码解锁</div>
+
+    <form id="lockUnlockForm" autocomplete="off">
+      <input class="lock-input" type="password" id="lockPw" placeholder="访问密码" maxlength="64" autocomplete="current-password">
+      <button class="lock-btn" type="submit">解锁 ♡</button>
+    </form>
+
+    <form id="lockSetupForm" autocomplete="off" style="display:none">
+      <input class="lock-input" type="password" id="lockPwNew" placeholder="设置访问密码（至少 6 位）" maxlength="64" autocomplete="new-password">
+      <input class="lock-input" type="password" id="lockPwNew2" placeholder="再输一次确认" maxlength="64" autocomplete="new-password">
+      <button class="lock-btn" type="submit">保存并进入 ♡</button>
+    </form>
+
+    <div class="lock-msg" id="lockMsg"></div>
+    <div class="lock-hint" id="lockHint">密码仅保存在本机（加盐哈希），不写入源码、不参与云同步</div>
+  </div>
+</div>
+
 <div id="petals" aria-hidden="true"></div>
 
 <div class="wrap">
@@ -1428,6 +1478,152 @@ if("serviceWorker" in navigator){
     navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW 注册失败:", err));
   });
 }
+</script>
+<script>
+/* 打开验证：本机密码锁（PBKDF2-SHA256 加盐哈希，仅存本机，不参与云同步） */
+(function(){
+  const LOCK_KEY = "ssc_todo_lock_v1";
+  const overlay = document.getElementById("lockScreen");
+  if(!overlay) return;
+  const card = document.getElementById("lockCard");
+  const msg = document.getElementById("lockMsg");
+  const hint = document.getElementById("lockHint");
+  const emoji = document.getElementById("lockEmoji");
+  const title = document.getElementById("lockTitle");
+  const sub = document.getElementById("lockSub");
+  const unlockForm = document.getElementById("lockUnlockForm");
+  const setupForm = document.getElementById("lockSetupForm");
+  const unlockPw = document.getElementById("lockPw");
+  const newPw = document.getElementById("lockPwNew");
+  const newPw2 = document.getElementById("lockPwNew2");
+  const enc = new TextEncoder();
+  const toHex = buf => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+  const randBytes = n => {
+    const a = new Uint8Array(n);
+    if(window.crypto && crypto.getRandomValues) crypto.getRandomValues(a);
+    else for(let i = 0; i < n; i++) a[i] = Math.floor(Math.random() * 256);
+    return a;
+  };
+  const hasSubtle = !!(window.crypto && crypto.subtle);
+
+  async function derive(pw, saltHex, iter, method){
+    if(method === "pbkdf2"){
+      if(!hasSubtle) throw new Error("当前打开方式不支持安全哈希，请用 https 地址打开");
+      const salt = Uint8Array.from(saltHex.match(/../g).map(h => parseInt(h, 16)));
+      const key = await crypto.subtle.importKey("raw", enc.encode(pw), "PBKDF2", false, ["deriveBits"]);
+      const bits = await crypto.subtle.deriveBits({name:"PBKDF2", salt, iterations:iter, hash:"SHA-256"}, key, 256);
+      return toHex(bits);
+    }
+    // 降级方案：非安全上下文（如本地 file://）用的加盐迭代哈希
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    const s = pw + "|" + saltHex;
+    for(let r = 0; r < iter; r++){
+      for(let i = 0; i < s.length; i++){
+        const c = s.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 16777619);
+        h2 = Math.imul(h2 + c + r, 2654435761);
+      }
+    }
+    return ("00000000" + (h1 >>> 0).toString(16)).slice(-8) + ("00000000" + (h2 >>> 0).toString(16)).slice(-8);
+  }
+
+  function readLock(){
+    try{
+      const r = JSON.parse(localStorage.getItem(LOCK_KEY) || "null");
+      return (r && r.hash && r.salt) ? r : null;
+    }catch(e){ return null; }
+  }
+  function writeLock(rec){ try{ localStorage.setItem(LOCK_KEY, JSON.stringify(rec)); }catch(e){} }
+
+  let fails = 0, cooldownUntil = 0;
+  function shake(text){
+    msg.textContent = text || "";
+    card.classList.remove("shake");
+    void card.offsetWidth;
+    card.classList.add("shake");
+  }
+  function unlock(){
+    msg.textContent = "";
+    overlay.classList.add("hide");
+    document.body.classList.remove("locked");
+  }
+  function showSetup(){
+    emoji.textContent = "🎀";
+    title.textContent = "先设一个访问密码";
+    sub.textContent = "以后每次打开 SscTodo 都要输入它";
+    hint.textContent = "至少 6 位、只有你知道；哈希只存本机，不写进源码、不参与云同步";
+    unlockForm.style.display = "none";
+    setupForm.style.display = "block";
+    msg.textContent = "";
+    setTimeout(() => { try{ newPw.focus(); }catch(e){} }, 60);
+  }
+  function showUnlock(){
+    emoji.textContent = "🔒";
+    title.textContent = "SscTodo 已上锁 ♡";
+    sub.textContent = "请输入访问密码解锁";
+    hint.textContent = "忘记密码需在浏览器里清除本站数据后重设（云端待办不受影响）";
+    setupForm.style.display = "none";
+    unlockForm.style.display = "block";
+    msg.textContent = "";
+    setTimeout(() => { try{ unlockPw.focus(); }catch(e){} }, 60);
+  }
+  function lockNow(){
+    overlay.classList.remove("hide");
+    document.body.classList.add("locked");
+    if(readLock()) showUnlock(); else showSetup();
+  }
+
+  setupForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const a = newPw.value, b = newPw2.value;
+    if(a.length < 6){ shake("密码至少 6 位哦"); newPw.focus(); return; }
+    if(/\s/.test(a)){ shake("密码里不要有空格"); newPw.focus(); return; }
+    if(a !== b){ shake("两次输入不一致，再核对一下～"); newPw2.value = ""; newPw2.focus(); return; }
+    const iter = 150000;
+    const method = hasSubtle ? "pbkdf2" : "fb";
+    try{
+      const saltHex = toHex(randBytes(16));
+      const hash = await derive(a, saltHex, iter, method);
+      writeLock({v:1, m:method, salt:saltHex, hash, iter});
+      newPw.value = ""; newPw2.value = "";
+      unlock();
+    }catch(err){ shake("设置失败：" + err.message); }
+  });
+
+  unlockForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if(Date.now() < cooldownUntil){
+      shake("输错太多次啦，" + Math.ceil((cooldownUntil - Date.now()) / 1000) + " 秒后再试");
+      return;
+    }
+    const rec = readLock();
+    if(!rec){ showSetup(); return; }
+    const pw = unlockPw.value;
+    if(!pw){ shake("请输入密码"); unlockPw.focus(); return; }
+    try{
+      const h = await derive(pw, rec.salt, rec.iter || 150000, rec.m || "pbkdf2");
+      if(h === rec.hash){
+        fails = 0;
+        unlockPw.value = "";
+        unlock();
+      }else{
+        fails++;
+        unlockPw.value = "";
+        unlockPw.focus();
+        if(fails >= 5){ fails = 0; cooldownUntil = Date.now() + 15000; shake("密码不对，已暂停 15 秒"); }
+        else shake("密码不对，再想想～（第 " + fails + " 次）");
+      }
+    }catch(err){ shake("验证失败：" + err.message); }
+  });
+
+  lockNow();
+  // 从浏览器返回/恢复页面（bfcache）时重新上锁
+  window.addEventListener("pageshow", (e) => { if(e.persisted) lockNow(); });
+  // 切到后台再回来也重新上锁（每次“打开”都要验证）
+  document.addEventListener("visibilitychange", () => {
+    if(document.visibilityState === "hidden" && overlay.classList.contains("hide")) lockNow();
+  });
+})();
 </script>
 </body>
 </html>
