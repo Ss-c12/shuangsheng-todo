@@ -374,6 +374,7 @@ body.locked{overflow:hidden;}
   background:var(--input-bg);color:var(--text);font-family:var(--font);font-size:16px;outline:none;
   transition:border-color .2s, box-shadow .2s;margin-bottom:12px;letter-spacing:.08em;}
 .lock-input:focus{border-color:var(--pink);box-shadow:0 0 0 4px rgba(255,143,190,.18);}
+.lock-input.secret{-webkit-text-security:disc;text-security:disc;}
 .lock-btn{width:100%;padding:13px 18px;border:none;border-radius:16px;cursor:pointer;
   background:linear-gradient(135deg,var(--pink),var(--coral));color:#fff;font-family:var(--font);
   font-size:17px;letter-spacing:.05em;box-shadow:var(--shadow);transition:transform .15s, opacity .2s;}
@@ -394,13 +395,13 @@ body.locked{overflow:hidden;}
     <div class="lock-sub" id="lockSub">请输入访问密码解锁</div>
 
     <form id="lockUnlockForm" autocomplete="off">
-      <input class="lock-input" type="password" id="lockPw" placeholder="访问密码" maxlength="64" autocomplete="current-password">
+      <input class="lock-input secret" type="text" id="lockPw" placeholder="访问密码" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a1">
       <button class="lock-btn" type="submit">解锁 ♡</button>
     </form>
 
     <form id="lockSetupForm" autocomplete="off" style="display:none">
-      <input class="lock-input" type="password" id="lockPwNew" placeholder="设置访问密码（至少 6 位）" maxlength="64" autocomplete="new-password">
-      <input class="lock-input" type="password" id="lockPwNew2" placeholder="再输一次确认" maxlength="64" autocomplete="new-password">
+      <input class="lock-input secret" type="text" id="lockPwNew" placeholder="设置访问密码（至少 6 位）" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a2">
+      <input class="lock-input secret" type="text" id="lockPwNew2" placeholder="再输一次确认" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a3">
       <button class="lock-btn" type="submit">保存并进入 ♡</button>
     </form>
 
@@ -1496,6 +1497,12 @@ if("serviceWorker" in navigator){
   const unlockPw = document.getElementById("lockPw");
   const newPw = document.getElementById("lockPwNew");
   const newPw2 = document.getElementById("lockPwNew2");
+  // 不支持 text-security 的浏览器（如老 Firefox）退回 password 类型保持掩码
+  try{
+    if(!(window.CSS && CSS.supports && CSS.supports("-webkit-text-security", "disc"))){
+      [unlockPw, newPw, newPw2].forEach(el => { if(el) el.type = "password"; });
+    }
+  }catch(e){}
   const enc = new TextEncoder();
   const toHex = buf => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
   const randBytes = n => {
@@ -1554,6 +1561,7 @@ if("serviceWorker" in navigator){
     hint.textContent = "至少 6 位、只有你知道；哈希只存本机，不写进源码、不参与云同步";
     unlockForm.style.display = "none";
     setupForm.style.display = "block";
+    newPw.value = ""; newPw2.value = "";
     msg.textContent = "";
     setTimeout(() => { try{ newPw.focus(); }catch(e){} }, 60);
   }
@@ -1564,6 +1572,7 @@ if("serviceWorker" in navigator){
     hint.textContent = "忘记密码需在浏览器里清除本站数据后重设（云端待办不受影响）";
     setupForm.style.display = "none";
     unlockForm.style.display = "block";
+    unlockPw.value = "";
     msg.textContent = "";
     setTimeout(() => { try{ unlockPw.focus(); }catch(e){} }, 60);
   }

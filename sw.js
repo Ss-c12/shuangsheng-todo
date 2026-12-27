@@ -1,5 +1,5 @@
 /* 双生待办 Service Worker —— 离线缓存 */
-const CACHE = "ss-todo-v11";
+const CACHE = "ss-todo-v12";
 const ASSETS = [
   "./",
   "./index.html",
