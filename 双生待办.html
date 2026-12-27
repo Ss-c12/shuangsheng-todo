@@ -394,14 +394,14 @@ body.locked{overflow:hidden;}
     <div class="lock-title" id="lockTitle">SscTodo 已上锁 ♡</div>
     <div class="lock-sub" id="lockSub">请输入访问密码解锁</div>
 
-    <form id="lockUnlockForm" autocomplete="off">
-      <input class="lock-input secret" type="text" id="lockPw" placeholder="访问密码" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a1">
+    <form id="gateFormA" autocomplete="off">
+      <input class="lock-input secret" type="text" id="gateInA" placeholder="访问密码" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" name="ssc-g1">
       <button class="lock-btn" type="submit">解锁 ♡</button>
     </form>
 
-    <form id="lockSetupForm" autocomplete="off" style="display:none">
-      <input class="lock-input secret" type="text" id="lockPwNew" placeholder="设置访问密码（至少 6 位）" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a2">
-      <input class="lock-input secret" type="text" id="lockPwNew2" placeholder="再输一次确认" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" name="ssc-lock-a3">
+    <form id="gateFormB" autocomplete="off" style="display:none">
+      <input class="lock-input secret" type="text" id="gateInB" placeholder="设置访问密码（至少 6 位）" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" name="ssc-g2">
+      <input class="lock-input secret" type="text" id="gateInC" placeholder="再输一次确认" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" name="ssc-g3">
       <button class="lock-btn" type="submit">保存并进入 ♡</button>
     </form>
 
@@ -1492,11 +1492,40 @@ if("serviceWorker" in navigator){
   const emoji = document.getElementById("lockEmoji");
   const title = document.getElementById("lockTitle");
   const sub = document.getElementById("lockSub");
-  const unlockForm = document.getElementById("lockUnlockForm");
-  const setupForm = document.getElementById("lockSetupForm");
-  const unlockPw = document.getElementById("lockPw");
-  const newPw = document.getElementById("lockPwNew");
-  const newPw2 = document.getElementById("lockPwNew2");
+  const unlockForm = document.getElementById("gateFormA");
+  const setupForm = document.getElementById("gateFormB");
+  const unlockPw = document.getElementById("gateInA");
+  const newPw = document.getElementById("gateInB");
+  const newPw2 = document.getElementById("gateInC");
+
+  /* 防浏览器自动填充：只有用户真的按键/粘贴才算“手动输入”。
+     自动填入的内容（未经过 keydown / beforeinput / paste）会被立即清空，提交时也不接受。 */
+  const gateInputs = [unlockPw, newPw, newPw2].filter(Boolean);
+  gateInputs.forEach(el => {
+    el.dataset.manual = "0";
+    const mark = () => { el.dataset.manual = "1"; };
+    el.addEventListener("keydown", mark, true);
+    el.addEventListener("beforeinput", mark, true);
+    el.addEventListener("paste", mark, true);
+    el.addEventListener("input", () => {
+      if(el.dataset.manual !== "1") el.value = "";   // 自动填充触发 input：清掉
+    });
+    el.addEventListener("focus", () => {
+      // 聚焦后的一瞬（浏览器常在此刻填充）若还没手动输入就清空
+      setTimeout(() => { if(el.dataset.manual !== "1" && el.value) el.value = ""; }, 0);
+      setTimeout(() => { if(el.dataset.manual !== "1" && el.value) el.value = ""; }, 120);
+    });
+  });
+  function resetGate(){ gateInputs.forEach(el => { el.dataset.manual = "0"; el.value = ""; }); }
+  // 轮询兜底：锁屏期间任何“没经过手动输入”的内容都清掉（含延迟填充）
+  setInterval(() => {
+    const onScreen = !overlay.classList.contains("hide");
+    if(!onScreen) return;
+    gateInputs.forEach(el => {
+      if(el.offsetParent === null) return;
+      if(el.dataset.manual !== "1" && el.value) el.value = "";
+    });
+  }, 350);
   // 不支持 text-security 的浏览器（如老 Firefox）退回 password 类型保持掩码
   try{
     if(!(window.CSS && CSS.supports && CSS.supports("-webkit-text-security", "disc"))){
@@ -1561,7 +1590,7 @@ if("serviceWorker" in navigator){
     hint.textContent = "至少 6 位、只有你知道；哈希只存本机，不写进源码、不参与云同步";
     unlockForm.style.display = "none";
     setupForm.style.display = "block";
-    newPw.value = ""; newPw2.value = "";
+    resetGate();
     msg.textContent = "";
     setTimeout(() => { try{ newPw.focus(); }catch(e){} }, 60);
   }
@@ -1572,7 +1601,7 @@ if("serviceWorker" in navigator){
     hint.textContent = "忘记密码需在浏览器里清除本站数据后重设（云端待办不受影响）";
     setupForm.style.display = "none";
     unlockForm.style.display = "block";
-    unlockPw.value = "";
+    resetGate();
     msg.textContent = "";
     setTimeout(() => { try{ unlockPw.focus(); }catch(e){} }, 60);
   }
@@ -1584,6 +1613,9 @@ if("serviceWorker" in navigator){
 
   setupForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if(newPw.dataset.manual !== "1" || newPw2.dataset.manual !== "1"){
+      resetGate(); shake("请手动输入密码，不要使用自动填充"); newPw.focus(); return;
+    }
     const a = newPw.value, b = newPw2.value;
     if(a.length < 6){ shake("密码至少 6 位哦"); newPw.focus(); return; }
     if(/\s/.test(a)){ shake("密码里不要有空格"); newPw.focus(); return; }
@@ -1594,7 +1626,7 @@ if("serviceWorker" in navigator){
       const saltHex = toHex(randBytes(16));
       const hash = await derive(a, saltHex, iter, method);
       writeLock({v:1, m:method, salt:saltHex, hash, iter});
-      newPw.value = ""; newPw2.value = "";
+      resetGate();
       unlock();
     }catch(err){ shake("设置失败：" + err.message); }
   });
@@ -1607,13 +1639,16 @@ if("serviceWorker" in navigator){
     }
     const rec = readLock();
     if(!rec){ showSetup(); return; }
+    if(unlockPw.dataset.manual !== "1"){
+      resetGate(); shake("请手动输入密码（自动填充无效）"); unlockPw.focus(); return;
+    }
     const pw = unlockPw.value;
     if(!pw){ shake("请输入密码"); unlockPw.focus(); return; }
     try{
       const h = await derive(pw, rec.salt, rec.iter || 150000, rec.m || "pbkdf2");
       if(h === rec.hash){
         fails = 0;
-        unlockPw.value = "";
+        resetGate();
         unlock();
       }else{
         fails++;
